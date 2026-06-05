@@ -71,21 +71,52 @@ function App() {
 function PublicSite() {
     const [doctors, setDoctors] = useState([]);
     const [departments, setDepartments] = useState([]);
+    const [requests, setRequests] = useState([]);
     const [form, setForm] = useState(emptyPublicRequest);
+    const [statusSearch, setStatusSearch] = useState('');
     const [message, setMessage] = useState('');
 
+    const groupedRequests = useMemo(() => {
+        const term = statusSearch.toLowerCase().trim();
+        const filtered = term
+            ? requests.filter((request) =>
+                [request.patient_name, request.patient_phone, request.patient_email, request.doctor?.name]
+                    .filter(Boolean)
+                    .some((value) => value.toLowerCase().includes(term)),
+            )
+            : requests;
+
+        return filtered.reduce((groups, request) => {
+            const dateKey = formatDate(request.scheduled_at || request.preferred_at);
+            groups[dateKey] = [...(groups[dateKey] ?? []), request];
+
+            return groups;
+        }, {});
+    }, [requests, statusSearch]);
+
     useEffect(() => {
-        Promise.all([axios.get('/api/doctors'), axios.get('/api/departments')]).then(([doctorResponse, departmentResponse]) => {
-            setDoctors(doctorResponse.data);
-            setDepartments(departmentResponse.data);
-        });
+        loadPublicData();
     }, []);
+
+    async function loadPublicData() {
+        const [doctorResponse, departmentResponse, requestResponse] = await Promise.all([
+            axios.get('/api/doctors'),
+            axios.get('/api/departments'),
+            axios.get('/appointment-requests'),
+        ]);
+
+        setDoctors(doctorResponse.data);
+        setDepartments(departmentResponse.data);
+        setRequests(requestResponse.data);
+    }
 
     async function submitRequest(event) {
         event.preventDefault();
         const response = await axios.post('/appointment-requests', form);
         setMessage(response.data.message);
+        setStatusSearch(form.patient_phone);
         setForm(emptyPublicRequest);
+        await loadPublicData();
     }
 
     return (
@@ -140,6 +171,19 @@ function PublicSite() {
                             Send Request
                         </button>
                     </form>
+                </Panel>
+            </section>
+
+            <section className="mx-auto max-w-7xl px-5 pb-8">
+                <Panel title="Public Appointment Status">
+                    <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+                        <SearchBox value={statusSearch} onChange={setStatusSearch} placeholder="Search by name, phone, email, doctor" className="" />
+                        <button className="secondary-button h-10 shrink-0" onClick={loadPublicData}>
+                            <RefreshCw size={16} />
+                            Refresh
+                        </button>
+                    </div>
+                    <PublicStatusList groupedRequests={groupedRequests} />
                 </Panel>
             </section>
         </main>
@@ -341,10 +385,16 @@ function DoctorPanel() {
 
     async function signIn(event) {
         event.preventDefault();
-        const response = await axios.post('/doctor/login', login);
-        setDoctor(response.data.doctor);
-        setMessage('Doctor login successful.');
-        await loadDoctorData();
+        setMessage('');
+
+        try {
+            const response = await axios.post('/doctor/login', login);
+            setDoctor(response.data.doctor);
+            setMessage('Doctor login successful.');
+            await loadDoctorData();
+        } catch (error) {
+            setMessage(error.response?.data?.message ?? 'Unable to login. Please try again.');
+        }
     }
 
     async function signOut() {
@@ -360,7 +410,7 @@ function DoctorPanel() {
     }
 
     if (!doctor) {
-        return <LoginScreen title="Doctor Panel" subtitle="Try asha.mehta@hms.test / password" icon={Stethoscope} login={login} setLogin={setLogin} onSubmit={signIn} />;
+        return <LoginScreen title="Doctor Panel" subtitle="Try asha.mehta@hms.test / password" icon={Stethoscope} login={login} setLogin={setLogin} onSubmit={signIn} message={message} />;
     }
 
     return (
@@ -447,7 +497,7 @@ function DoctorRequestCard({ request, onSubmit }) {
     );
 }
 
-function LoginScreen({ title, subtitle, icon: Icon, login, setLogin, onSubmit }) {
+function LoginScreen({ title, subtitle, icon: Icon, login, setLogin, onSubmit, message = '' }) {
     return (
         <main className="grid min-h-screen place-items-center bg-[#f4f7fb] px-5 text-slate-950">
             <section className="w-full max-w-md rounded-md border border-slate-200 bg-white p-6 shadow-sm">
@@ -456,6 +506,7 @@ function LoginScreen({ title, subtitle, icon: Icon, login, setLogin, onSubmit })
                 </span>
                 <h1 className="text-2xl font-semibold">{title}</h1>
                 <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+                {message ? <Notice>{message}</Notice> : null}
                 <form className="mt-6 grid gap-4" onSubmit={onSubmit}>
                     <Input label="Email" type="email" value={login.email} onChange={(value) => setLogin({ ...login, email: value })} required />
                     <Input label="Password" type="password" value={login.password} onChange={(value) => setLogin({ ...login, password: value })} required />
@@ -484,6 +535,46 @@ function RequestList({ requests }) {
                 </div>
             ))}
             {requests.length === 0 ? <EmptyText>No appointment requests yet.</EmptyText> : null}
+        </div>
+    );
+}
+
+function PublicStatusList({ groupedRequests }) {
+    const groups = Object.entries(groupedRequests);
+
+    if (groups.length === 0) {
+        return <EmptyText>No appointment requests found.</EmptyText>;
+    }
+
+    return (
+        <div className="grid gap-5">
+            {groups.map(([date, requests]) => (
+                <section key={date}>
+                    <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                        <CalendarCheck size={16} className="text-teal-600" />
+                        {date}
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-2">
+                        {requests.map((request) => (
+                            <div className="rounded-md border border-slate-200 bg-white p-4" key={request.id}>
+                                <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                        <p className="font-semibold">{request.patient_name}</p>
+                                        <p className="text-sm text-slate-500">{request.doctor.name} · {request.doctor.specialization}</p>
+                                    </div>
+                                    <StatusBadge status={request.status} />
+                                </div>
+                                <div className="mt-3 grid gap-1 text-sm text-slate-600">
+                                    <p>Preferred: {formatDateTime(request.preferred_at)}</p>
+                                    {request.scheduled_at ? <p className="font-medium text-teal-700">Scheduled: {formatDateTime(request.scheduled_at)}</p> : null}
+                                    {request.status === 'declined' ? <p className="font-medium text-rose-700">Request declined</p> : null}
+                                </div>
+                                {request.doctor_message ? <p className="mt-3 rounded-md bg-slate-50 p-3 text-sm text-slate-700">Doctor: {request.doctor_message}</p> : null}
+                            </div>
+                        ))}
+                    </div>
+                </section>
+            ))}
         </div>
     );
 }
@@ -553,11 +644,11 @@ function EmptyText({ children }) {
     return <p className="text-sm text-slate-500">{children}</p>;
 }
 
-function SearchBox({ value, onChange }) {
+function SearchBox({ value, onChange, placeholder = 'Search by name, number, phone', className = 'mb-4' }) {
     return (
-        <div className="mb-4 flex h-10 items-center gap-2 rounded-md border border-slate-300 bg-white px-3">
+        <div className={`${className} flex h-10 flex-1 items-center gap-2 rounded-md border border-slate-300 bg-white px-3`}>
             <Search size={16} className="text-slate-400" />
-            <input className="w-full bg-transparent text-sm outline-none" placeholder="Search by name, number, phone" value={value} onChange={(event) => onChange(event.target.value)} />
+            <input className="w-full bg-transparent text-sm outline-none" placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
         </div>
     );
 }
@@ -620,6 +711,12 @@ function formatDateTime(value) {
     return new Intl.DateTimeFormat('en-IN', {
         dateStyle: 'medium',
         timeStyle: 'short',
+    }).format(new Date(value));
+}
+
+function formatDate(value) {
+    return new Intl.DateTimeFormat('en-IN', {
+        dateStyle: 'full',
     }).format(new Date(value));
 }
 

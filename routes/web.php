@@ -5,6 +5,7 @@ use App\Http\Controllers\DoctorPanelController;
 use App\Http\Controllers\PublicAppointmentRequestController;
 use Illuminate\Support\Facades\Route;
 
+Route::get('/appointment-requests', [PublicAppointmentRequestController::class, 'index']);
 Route::post('/appointment-requests', [PublicAppointmentRequestController::class, 'store']);
 
 Route::prefix('admin')->group(function (): void {

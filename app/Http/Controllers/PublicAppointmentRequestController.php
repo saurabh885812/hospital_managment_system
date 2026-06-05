@@ -9,6 +9,16 @@ use Illuminate\Http\Request;
 
 class PublicAppointmentRequestController extends Controller
 {
+    public function index(): JsonResponse
+    {
+        return response()->json(
+            AppointmentRequest::with(['doctor:id,name,specialization', 'appointment:id,appointment_at,status'])
+                ->latest('preferred_at')
+                ->limit(60)
+                ->get()
+        );
+    }
+
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
